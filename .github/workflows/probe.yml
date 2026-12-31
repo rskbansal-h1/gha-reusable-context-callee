@@ -1,0 +1,45 @@
+name: Reusable Context Probe
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract caller-derived ref
+        id: ref
+        env:
+          CALLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          derived="${CALLER_WORKFLOW_REF#*@}"
+          printf 'derived=%s\n' "$derived" >> "$GITHUB_OUTPUT"
+      - name: Checkout callee repository at caller-derived ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rskbansal-h1/gha-reusable-context-callee
+          ref: ${{ steps.ref.outputs.derived }}
+          path: callee
+          persist-credentials: false
+      - name: Emit proof
+        env:
+          GITHUB_WORKFLOW_REF_CONTEXT: ${{ github.workflow_ref }}
+          JOB_WORKFLOW_REF_CONTEXT: ${{ job.workflow_ref }}
+          JOB_WORKFLOW_SHA_CONTEXT: ${{ job.workflow_sha }}
+          DERIVED_REF: ${{ steps.ref.outputs.derived }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          checked_out_sha="$(git -C callee rev-parse HEAD)"
+          marker="$(cat callee/MARKER.txt)"
+          jq -cn \
+            --arg github_workflow_ref "$GITHUB_WORKFLOW_REF_CONTEXT" \
+            --arg job_workflow_ref "$JOB_WORKFLOW_REF_CONTEXT" \
+            --arg job_workflow_sha "$JOB_WORKFLOW_SHA_CONTEXT" \
+            --arg derived_ref "$DERIVED_REF" \
+            --arg checked_out_sha "$checked_out_sha" \
+            --arg marker "$marker" \
+            '{event:"SAFE_SELF_OWNED_PROOF",github_workflow_ref:$github_workflow_ref,job_workflow_ref:$job_workflow_ref,job_workflow_sha:$job_workflow_sha,derived_ref:$derived_ref,checked_out_sha:$checked_out_sha,marker:$marker}' | tee proof.json
+          printf 'PROOF_JSON=%s\n' "$(cat proof.json)"
